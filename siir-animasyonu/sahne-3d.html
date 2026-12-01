@@ -130,11 +130,11 @@ depthMat.onBeforeCompile=sh=>{
   sh.vertexShader='varying vec2 vPUv;\n'+sh.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\nvPUv=uv;');
   sh.fragmentShader=BURN_GLSL+sh.fragmentShader.replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\nif(burnV(vec2(vPUv.x*1000.,(1.-vPUv.y)*uPageH))>1.6)discard;');
 };
+function pageLift(x,y){const ex=Math.abs(x)/(PW/2);
+  return .06*Math.pow(ex,6)+.09*Math.pow(Math.max(0,(-y/(PH/2))),8)+.03*(Math.sin(y*.35+1)+1)*ex*ex}
 const pageGeo=new THREE.PlaneGeometry(PW,PH,80,130);
 {const p=pageGeo.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i);
-  const ex=Math.abs(x)/(PW/2),ey=Math.abs(y)/(PH/2);
-  const lift=.06*Math.pow(ex,6)+.09*Math.pow(Math.max(0,(-y/(PH/2))),8)+.03*(Math.sin(y*.35+1)+1)*ex*ex;
-  p.setZ(i,lift)}pageGeo.computeVertexNormals()}
+  p.setZ(i,pageLift(x,y))}pageGeo.computeVertexNormals()}
 const page=new THREE.Mesh(pageGeo,pageMat);page.customDepthMaterial=depthMat;
 page.rotation.x=-Math.PI/2;page.position.y=.1;page.castShadow=true;page.receiveShadow=true;
 scene.add(page);
@@ -172,7 +172,7 @@ function buildLetters(){
       const w=cw/K*S,h=chh/K*S;
       const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),mat);
       const cx=pen-pad+cw/K/2,cy=L.base-fs*1.08+chh/K/2;
-      const p=pxToWorld(cx,cy);m.position.set(p.x,.115,p.z);m.rotation.x=-Math.PI/2;m.renderOrder=2;
+      const p=pxToWorld(cx,cy);m.position.set(p.x,.1+pageLift(p.x,-p.z)+.015,p.z);m.rotation.x=-Math.PI/2;m.renderOrder=2;
       scene.add(m);
       const L2={m,home:m.position.clone(),start:Infinity,dx:(R()-.35)*1.3,dz:-.6-R()*1.6,rise:2.6+R()*2.2,rx:(R()-.5)*1.4,ry:(R()-.5)*1.2,rz:(R()-.5)*1.6,grow:2.2+R()*1.6,dur:2.8+R()*.8};
       letters.push(L2);words[words.length-1].letters.push(L2);
