@@ -17,7 +17,7 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 
 const VW=+(new URLSearchParams(location.search).get('w')||540), VH=Math.round(VW*16/9);
-const FPS=60, DT=1/FPS, DURATION=34;
+const FPS=60, DT=1/FPS, DURATION=40;
 
 /* ---------- seeded random + noise ---------- */
 function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -85,14 +85,16 @@ for(const t of[wood.map,wood.rough])t.repeat.set(1.6,1.6);
 scene.add(desk);
 
 /* ---------- page with burn shader ---------- */
-const RX=0,RY=640,RW=820,RH=420;
-const nA=makeNoise(91),nB=makeNoise(5);
+const RX=0,RY=470,RW=860,RH=760;
+const nA=makeNoise(91),nB=makeNoise(5),nC=makeNoise(333);
 const noiseArr=new Float32Array(RW*RH),noiseU8=new Uint8Array(RW*RH);
 for(let y=0;y<RH;y++)for(let x=0;x<RW;x++){
   const X=(x+RX)/55,Y=(y+RY)/55;
-  const f=(nA(X,Y)*.5+nA(X*2,Y*2)*.25+nA(X*4,Y*4)*.125+nA(X*8,Y*8)*.0625)/.9375;
-  const v=clamp((f-.5)*1.0+(nB((x+RX)/7,(y+RY)/7)-.5)*.1+.5);
-  noiseU8[y*RW+x]=Math.round(v*255);noiseArr[y*RW+x]=(noiseU8[y*RW+x]/255-.5)*105;
+  const f0=(nA(X,Y)*.5+nA(X*2,Y*2)*.25+nA(X*4,Y*4)*.125+nA(X*8,Y*8)*.0625)/.9375;
+  const big=(nC((x+RX)/150,(y+RY)/150)*.65+nC((x+RX)/75,(y+RY)/75)*.35);
+  const f=f0*.55+big*.45;
+  const v=clamp((f-.5)*1.25+(nB((x+RX)/7,(y+RY)/7)-.5)*.1+.5);
+  noiseU8[y*RW+x]=Math.round(v*255);noiseArr[y*RW+x]=(noiseU8[y*RW+x]/255-.5)*170;
 }
 const noiseTex=new THREE.DataTexture(noiseU8,RW,RH,THREE.RedFormat,THREE.UnsignedByteType);
 noiseTex.flipY=false;noiseTex.magFilter=noiseTex.minFilter=THREE.LinearFilter;noiseTex.needsUpdate=true;
@@ -100,7 +102,7 @@ const burnU={uNoise:{value:noiseTex},uRect:{value:new THREE.Vector4(RX,RY,RW,RH)
 const BURN_GLSL=`
 uniform sampler2D uNoise;uniform vec4 uRect;uniform float uP,uL,uAmp,uTime,uGlow,uPageH;
 varying vec2 vPUv;
-float burnN(vec2 px){vec2 r=(px-uRect.xy)/uRect.zw;if(r.x<0.||r.y<0.||r.x>1.||r.y>1.)return 0.;return (texture2D(uNoise,r).r-.5)*105.;}
+float burnN(vec2 px){vec2 r=(px-uRect.xy)/uRect.zw;if(r.x<0.||r.y<0.||r.x>1.||r.y>1.)return 0.;return (texture2D(uNoise,r).r-.5)*170.;}
 float burnV(vec2 px){float dx=px.x-${BCX}.;dx=sign(dx)*max(abs(dx)-uL,0.);float dy=px.y-${BCY}.;return uP-(sqrt(dx*dx+dy*dy)+burnN(px)*uAmp);}
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 `;
@@ -108,7 +110,11 @@ const pageTex=new THREE.TextureLoader().load('sayfa.jpg');pageTex.colorSpace=THR
 const pageMat=new THREE.MeshStandardMaterial({map:pageTex,roughness:.92,metalness:0,side:THREE.DoubleSide});
 pageMat.onBeforeCompile=sh=>{
   Object.assign(sh.uniforms,burnU);
-  sh.vertexShader='varying vec2 vPUv;\n'+sh.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\nvPUv=uv;');
+  sh.vertexShader=BURN_GLSL+sh.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\nvPUv=uv;').replace('#include <begin_vertex>',`#include <begin_vertex>
+  {vec2 cpx=vec2(uv.x*1000.,(1.-uv.y)*uPageH);float cv=burnV(cpx);
+   float ca=smoothstep(-34.,0.,cv);ca=ca*ca;
+   vec2 dir=normalize(vec2(${BCX}.,${BCY}.)-cpx+vec2(.001));
+   transformed.z+=ca*.42;transformed.x+=dir.x*ca*.14;transformed.y-=dir.y*ca*.14;}`);
   sh.fragmentShader=BURN_GLSL+sh.fragmentShader
    .replace('#include <map_fragment>',`#include <map_fragment>
      vec2 bpx=vec2(vPUv.x*1000.,(1.-vPUv.y)*uPageH);
@@ -116,7 +122,7 @@ pageMat.onBeforeCompile=sh=>{
      vec3 bGlow=vec3(0.);
      if(bv>1.6)discard;
      if(bv>0.){diffuseColor.rgb=vec3(.02,.012,.008);}
-     else if(bv>-8.){float t=-bv/8.;float fl=.65+.35*sin(uTime*11.+bpx.x*.05+burnN(bpx)*.3)*sin(uTime*7.3+bpx.y*.07);
+     else if(bv>-11.){float t=-bv/11.;float fl=.7+.3*sin(uTime*4.+bpx.x*.05+burnN(bpx)*.3)*sin(uTime*2.9+bpx.y*.07);
         diffuseColor.rgb=mix(vec3(.03,.015,.01),diffuseColor.rgb*.3,t*t);
         bGlow=mix(vec3(3.2,1.5,.45),vec3(1.1,.18,.02),t)*pow(1.-t,1.6)*uGlow*fl;}
      else if(bv>-20.){float k=(bv+20.)/12.;diffuseColor.rgb=mix(diffuseColor.rgb*vec3(.42,.3,.2),vec3(.035,.02,.012),k*k);
@@ -127,12 +133,16 @@ pageMat.onBeforeCompile=sh=>{
 const depthMat=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
 depthMat.onBeforeCompile=sh=>{
   Object.assign(sh.uniforms,burnU);
-  sh.vertexShader='varying vec2 vPUv;\n'+sh.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\nvPUv=uv;');
+  sh.vertexShader=BURN_GLSL+sh.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\nvPUv=uv;').replace('#include <begin_vertex>',`#include <begin_vertex>
+  {vec2 cpx=vec2(uv.x*1000.,(1.-uv.y)*uPageH);float cv=burnV(cpx);
+   float ca=smoothstep(-34.,0.,cv);ca=ca*ca;
+   vec2 dir=normalize(vec2(${BCX}.,${BCY}.)-cpx+vec2(.001));
+   transformed.z+=ca*.42;transformed.x+=dir.x*ca*.14;transformed.y-=dir.y*ca*.14;}`);
   sh.fragmentShader=BURN_GLSL+sh.fragmentShader.replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\nif(burnV(vec2(vPUv.x*1000.,(1.-vPUv.y)*uPageH))>1.6)discard;');
 };
 function pageLift(x,y){const ex=Math.abs(x)/(PW/2);
   return .06*Math.pow(ex,6)+.09*Math.pow(Math.max(0,(-y/(PH/2))),8)+.03*(Math.sin(y*.35+1)+1)*ex*ex}
-const pageGeo=new THREE.PlaneGeometry(PW,PH,80,130);
+const pageGeo=new THREE.PlaneGeometry(PW,PH,160,264);
 {const p=pageGeo.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i);
   p.setZ(i,pageLift(x,y))}pageGeo.computeVertexNormals()}
 const page=new THREE.Mesh(pageGeo,pageMat);page.customDepthMaterial=depthMat;
@@ -194,7 +204,7 @@ function updateLetters(t){
 }
 
 /* ---------- flames, smoke, embers ---------- */
-const FLAME_MAX=90;
+const FLAME_MAX=21;
 const flameGeo=new THREE.InstancedBufferGeometry();
 flameGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array([-1,0,0, 1,0,0, 1,1,0, -1,1,0]),3));
 flameGeo.setIndex([0,1,2,0,2,3]);
@@ -214,16 +224,20 @@ const flameMat=new THREE.ShaderMaterial({
       gl_Position=projectionMatrix*mv;}`,
   fragmentShader:NOISE_GLSL+`uniform float uT;varying vec2 vUv;varying vec4 vPar;
     void main(){float seed=vPar.z,inten=vPar.w;if(inten<=0.)discard;
-      vec2 uv=vUv;
-      vec2 q=vec2(uv.x-.5,uv.y*2.-.25);
-      float strength=2.2+fract(seed)*1.2;
-      float n=fbm(strength*q-vec2(seed*3.1,uT*3.4+seed*7.));
-      float c=1.-16.*pow(max(0.,length(q*vec2(1.8+q.y*1.5,.75))-n*max(0.,q.y+.25)),1.2);
-      float c1=n*c*(1.5-pow(2.5*uv.y*.82,4.));
-      c1=clamp(c1*inten,0.,1.);
-      vec3 col=vec3(1.35*c1,1.15*c1*c1*c1,.8*pow(c1,6.));
-      float a=clamp(c*(1.-pow(uv.y,3.)),0.,1.)*inten;
-      gl_FragColor=vec4(col*a*.3,1.);}`
+      float y=vUv.y,x=(vUv.x-.5)*2.;
+      float tt=uT*.85+seed*10.;
+      float sway=.34*sin(y*2.4-tt*1.25+seed*6.)*y+.16*sin(y*5.1-tt*2.+seed*3.)*y*y+(fbm(vec2(y*1.8-tt*.55,seed))-.5)*.55*y;
+      float cx=x-sway;
+      float wid=mix(.30,.025,pow(y,.85))*(.75+.5*fbm(vec2(y*2.6-tt*.8,seed+5.)));
+      float core=exp(-pow(cx/wid,2.)*1.8);
+      float tip=smoothstep(1.,.5,y+(fbm(vec2(seed*3.,tt*.4))-.5)*.35);
+      float d=core*tip*smoothstep(0.,.1,y)*inten;
+      float heat=d*(1.25-y*.85);
+      vec3 col=mix(vec3(.85,.16,.02),vec3(1.,.48,.07),smoothstep(.15,.55,heat));
+      col=mix(col,vec3(1.,.82,.42),smoothstep(.6,.92,heat));
+      col=mix(col,vec3(1.,.96,.84),smoothstep(.95,1.12,heat)*(1.-y));
+      float a=smoothstep(.02,.32,d);
+      gl_FragColor=vec4(col*a*.44,1.);}`
 });
 const flameMesh=new THREE.Mesh(flameGeo,flameMat);flameMesh.frustumCulled=false;flameMesh.renderOrder=5;scene.add(flameMesh);
 const flames=[];
@@ -284,10 +298,10 @@ function findEdge(tries){
 let fireLevel=0,perimG=0;
 function updateFire(t){
   // flames
-  perimG=clamp((6.28*Math.max(burn.p,0)+4*burn.L)/1400,.1,1);const perim=clamp((6.28*Math.max(burn.p,0)+4*burn.L)/1400,.1,1);const want=Math.round(FLAME_MAX*fireLevel*perim);
-  let spawnN=Math.max(0,Math.min(3,want-flames.length));
+  perimG=clamp((6.28*Math.max(burn.p,0)+4*burn.L)/2200,.1,1);const perim=clamp((6.28*Math.max(burn.p,0)+4*burn.L)/2200,.1,1);const want=Math.round(FLAME_MAX*fireLevel*perim);
+  let spawnN=Math.max(0,Math.min(1,want-flames.length));
   for(let i=0;i<spawnN;i++){const e=findEdge(60);if(!e)break;const p=pxToWorld(e[0],e[1]);
-    flames.push({x:p.x+(R()-.5)*.08,z:p.z+(R()-.5)*.08,born:t,life:.7+R()*.9,h:R()<.25?6+R()*4:2.6+R()*4.2,seed:R()*10})}
+    flames.push({x:p.x+(R()-.5)*.08,z:p.z+(R()-.5)*.08,born:t,life:1.8+R()*2.2,h:R()<.3?8+R()*4:4+R()*4,seed:R()*10})}
   for(let i=flames.length-1;i>=0;i--){const f=flames[i];if(t-f.born>f.life)flames.splice(i,1)}
   for(let i=0;i<FLAME_MAX;i++){
     const f=flames[i];
@@ -301,7 +315,7 @@ function updateFire(t){
   // lights follow flames
   const cx=flames.length?flames.reduce((s,f)=>s+f.x,0)/flames.length:0,cz=flames.length?flames.reduce((s,f)=>s+f.z,0)/flames.length:0;
   fireLights.forEach((l,i)=>{const f=flames[(i*37+Math.floor(t*8))%Math.max(1,flames.length)];
-    const fl=.75+.25*Math.sin(t*17+i*2)*Math.sin(t*6.3+i);
+    const fl=.8+.2*Math.sin(t*6+i*2)*Math.sin(t*2.7+i);
     if(f)l.position.set(lerp(cx,f.x,.5),4.5+1.5*i,lerp(cz,f.z,.5)+1.5);
     l.intensity=(fireLevel*30*Math.sqrt(perimG)+burn.glow*5)*fl;});
   // smoke
@@ -460,11 +474,11 @@ function schedule(){
 }
 let READ_END=0,T_IGN=0,T_BURN_END=0,T_FLOW=0;
 function updateBurn(t){
-  const k=clamp((t-T_IGN)/7.5);
+  const k=clamp((t-T_IGN)/13);
   if(t<T_IGN){burn.p=-200;fireLevel=0;burn.glow=0}
   else{
-    const e=ease(k);burn.p=lerp(-6,96,Math.pow(e,.9));burn.L=236*e;burn.amp=.3+.7*e;
-    fireLevel=sstep(0,.12,k)*(1-sstep(.78,1.,k))*(.85+.15*Math.sin(t*3.1));
+    const e=ease(k);burn.p=lerp(-6,215,Math.pow(e,.9));burn.L=125*e;burn.amp=.3+.7*e;
+    fireLevel=sstep(0,.1,k)*(1-sstep(.8,1.,k))*(.88+.12*Math.sin(t*1.3));
     burn.glow=t<T_BURN_END?Math.min(1,k*8):lerp(1,.16,easeOut(clamp((t-T_BURN_END)/4)));
     if(t>T_BURN_END+9)burn.glow=lerp(.16,0,clamp((t-T_BURN_END-9)/3));
   }
@@ -493,7 +507,7 @@ async function init(){
   await document.fonts.load('italic 40px Ink');
   await new Promise(r=>{if(pageTex.image)r();else pageTex.onUpdate=r;const iv=setInterval(()=>{if(pageTex.image&&pageTex.image.complete){clearInterval(iv);r()}},30)});
   buildLetters();
-  READ_END=schedule();T_IGN=READ_END+2.4;T_BURN_END=T_IGN+6.2;T_FLOW=T_IGN+8.2;
+  READ_END=schedule();T_IGN=READ_END+2.4;T_BURN_END=T_IGN+11.2;T_FLOW=T_IGN+13.2;
   window.__info={READ_END,T_IGN,T_FLOW,DURATION,FPS};
   draw();window.__ready=true;
 }
